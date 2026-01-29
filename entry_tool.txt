@@ -1,0 +1,144 @@
+import tkinter as tk
+from tkinter import filedialog, messagebox
+import pandas as pd
+
+# ------------------- CORE LOGIC -------------------
+
+def generate_summary():
+    try:
+        if not excel_path.get():
+            messagebox.showerror("Error", "Please upload an Excel file")
+            return
+
+        account_no = account_entry.get().strip()
+        start_date = start_date_entry.get().strip()
+        end_date = end_date_entry.get().strip()
+
+        if not account_no or not start_date or not end_date:
+            messagebox.showerror("Error", "All fields are mandatory")
+            return
+
+        # READ EXCEL (explicit sheet name)
+        df = pd.read_excel(excel_path.get(), sheet_name="Transactions")
+
+        # NORMALIZE COLUMN NAMES
+        df.columns = df.columns.str.strip().str.upper()
+
+        # RENAME TO STANDARD NAMES
+        df = df.rename(columns={
+            "FORACID": "account",
+            "TRAN_DATE": "date",
+            "TRAN_TYPE": "tran_type",            # C = Cash
+            "PART_TRAN_TYPE": "part_tran_type",  # D = Withdrawal, C = Deposit
+            "TRAN_AMT": "amount"
+        })
+
+        # DATA TYPE FIXES
+        df["account"] = df["account"].astype(str).str.strip()
+        df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        df["amount"] = pd.to_numeric(df["amount"], errors="coerce")
+
+        start_date = pd.to_datetime(start_date)
+        end_date = pd.to_datetime(end_date)
+
+        # FILTER DATA
+        df = df[
+            (df["account"] == account_no) &
+            (df["date"] >= start_date) &
+            (df["date"] <= end_date)
+        ]
+
+        if df.empty:
+            messagebox.showwarning("No Data", "No transactions found for given inputs")
+            return
+
+        # ---------------- BUSINESS LOGIC ----------------
+        # Debit / Credit
+        debit_df = df[df["part_tran_type"] == "D"]
+        credit_df = df[df["part_tran_type"] == "C"]
+
+        # Cash Transactions
+        cash_df = df[df["tran_type"] == "C"]
+        cash_deposit_df = cash_df[cash_df["part_tran_type"] == "C"]
+        cash_withdrawal_df = cash_df[cash_df["part_tran_type"] == "D"]
+
+        # SUMMARY
+        summary = {
+            "No Of Debits": len(debit_df),
+            "Total Debit Amount": debit_df["amount"].sum(),
+
+            "No Of Credits": len(credit_df),
+            "Total Credit Amount": credit_df["amount"].sum(),
+
+            "No Of Cash Transactions": len(cash_df),
+
+            "Total Cash Deposit Amount": cash_deposit_df["amount"].sum(),
+            "Total Cash Withdrawal Amount": cash_withdrawal_df["amount"].sum()
+        }
+
+        summary_df = pd.DataFrame([summary])
+
+        # SAVE OUTPUT FILE
+        save_path = filedialog.asksaveasfilename(
+            defaultextension=".xlsx",
+            filetypes=[("Excel Files", "*.xlsx")]
+        )
+
+        if save_path:
+            summary_df.to_excel(save_path, sheet_name="Sheet2", index=False)
+            messagebox.showinfo("Success", "Summary file generated successfully")
+
+    except Exception as e:
+        messagebox.showerror("Error", str(e))
+
+
+def upload_file():
+    file = filedialog.askopenfilename(
+        filetypes=[("Excel Files", "*.xlsx *.xls")]
+    )
+    if file:
+        excel_path.set(file)
+
+
+# ------------------- TKINTER UI -------------------
+
+root = tk.Tk()
+root.title("Bank Transaction Summary Utility")
+root.geometry("520x420")
+root.resizable(False, False)
+
+excel_path = tk.StringVar()
+
+tk.Label(root, text="Upload Transaction Excel", font=("Arial", 12, "bold")).pack(pady=8)
+
+tk.Button(root, text="Upload Excel File", command=upload_file).pack()
+tk.Label(root, textvariable=excel_path, wraplength=480, fg="blue").pack(pady=5)
+
+tk.Label(root, text="Account Number").pack(pady=5)
+account_entry = tk.Entry(root, width=45)
+account_entry.pack()
+
+tk.Label(root, text="Start Date (YYYY-MM-DD)").pack(pady=5)
+start_date_entry = tk.Entry(root, width=45)
+start_date_entry.pack()
+
+tk.Label(root, text="End Date (YYYY-MM-DD)").pack(pady=5)
+end_date_entry = tk.Entry(root, width=45)
+end_date_entry.pack()
+
+tk.Button(
+    root,
+    text="Generate Summary",
+    command=generate_summary,
+    bg="green",
+    fg="white",
+    width=28
+).pack(pady=25)
+
+tk.Label(
+    root,
+    text="Cash = TRAN_TYPE 'C' | Deposit = PART_TRAN_TYPE 'C' | Withdrawal = 'D'",
+    fg="gray"
+).pack(side="bottom", pady=10)
+
+root.mainloop()
